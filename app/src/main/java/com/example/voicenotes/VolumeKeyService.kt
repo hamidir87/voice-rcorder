@@ -34,10 +34,15 @@ class VolumeKeyService : AccessibilityService() {
     override fun onKeyEvent(event: KeyEvent): Boolean {
         val k = event.keyCode
         if (k != KeyEvent.KEYCODE_VOLUME_UP && k != KeyEvent.KEYCODE_VOLUME_DOWN) return false
+        val interactive = getSystemService(PowerManager::class.java).isInteractive
+        val down = event.action == KeyEvent.ACTION_DOWN
         // وقتی صفحه روشن است ولوم عادی کار کند
-        if (getSystemService(PowerManager::class.java).isInteractive) return false
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-            Logger.log("A11Y", "volume key seen with screen off, keyCode=$k")
+        if (interactive) {
+            if (down && event.repeatCount == 0) Logger.log("A11Y", "volume key with screen ON -> passed to system")
+            return false
+        }
+        Logger.log("A11Y", "key ${if (down) "DOWN" else "UP"} code=$k repeat=${event.repeatCount}")
+        if (down && event.repeatCount == 0) {
             if (!RecorderService.hotKey("accessibility")) {
                 Logger.log("A11Y", "assistant service not active -> key ignored")
                 return false

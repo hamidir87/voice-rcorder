@@ -21,6 +21,7 @@ import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -56,6 +57,10 @@ class RecorderService : Service() {
     }
 
     private val main = Handler(Looper.getMainLooper())
+    // کارهای سنگین ضبط روی ترد جدا انجام می‌شود تا ترد اصلی (و دریافت کلیدها) قفل نشود
+    private val worker = HandlerThread("rec-worker").apply { start() }
+    private val bg = Handler(worker.looper)
+    private val recLock = Any()
     private var recorder: MediaRecorder? = null
     private var pfd: ParcelFileDescriptor? = null
     private var uri: Uri? = null
@@ -107,12 +112,13 @@ class RecorderService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (intent?.action == ACTION_TOGGLE) toggle()
+        if (intent?.action == ACTION_TOGGLE) bg.post { toggle() }
         return START_STICKY
     }
 
     override fun onDestroy() {
-        if (recording) stopRec()
+        synchronized(recLock) { if (recording) stopRec() }
+        worker.quitSafely()
         disableKeyCapture()
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
         running = false
@@ -219,15 +225,22 @@ class RecorderService : Service() {
 
     fun handleKey(src: String) {
         val now = SystemClock.elapsedRealtime()
-        if (now - lastKey < 800) return
+        if (now - lastKey < 400) {
+            Logger.log("KEY", "volume key ($src) ignored: too close to previous (${now - lastKey} ms)")
+            return
+        }
         lastKey = now
         Logger.log("KEY", "volume key ($src)")
-        main.post { toggle() }
+        bg.post { toggle() }
     }
 
     // ---------- ضبط ----------
     private fun toggle() {
-        if (recording) stopRec() else startRec()
+        val t0 = SystemClock.elapsedRealtime()
+        synchronized(recLock) {
+            if (recording) stopRec() else startRec()
+        }
+        Logger.log("REC", "toggle finished in ${SystemClock.elapsedRealtime() - t0} ms")
     }
 
     @Suppress("DEPRECATION")
