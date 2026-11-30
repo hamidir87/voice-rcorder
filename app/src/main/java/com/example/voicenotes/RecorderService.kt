@@ -44,7 +44,15 @@ class RecorderService : Service() {
 
         @Volatile var running = false
         @Volatile var recording = false
+        @Volatile private var instance: RecorderService? = null
         var onChange: (() -> Unit)? = null
+
+        /** از سرویس دسترسی‌پذیری صدا زده می‌شود. اگر دستیار فعال نباشد false برمی‌گرداند. */
+        fun hotKey(src: String): Boolean {
+            val s = instance ?: return false
+            s.handleKey(src)
+            return true
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -77,6 +85,7 @@ class RecorderService : Service() {
         super.onCreate()
         Logger.init(this)
         running = true
+        instance = this
         val ch = NotificationChannel(CHANNEL, "دستیار صوتی", NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         val filter = IntentFilter().apply {
@@ -107,6 +116,7 @@ class RecorderService : Service() {
         disableKeyCapture()
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
         running = false
+        instance = null
         Logger.log("SERVICE", "destroyed")
         notifyChange()
         super.onDestroy()
@@ -176,6 +186,7 @@ class RecorderService : Service() {
                 .build()
             t.play()
             track = t
+            Logger.log("SCREEN", "media session active=${s.isActive}, silent track playState=${t.playState}")
             Thread {
                 val buf = ShortArray(1024)
                 try {
@@ -203,10 +214,14 @@ class RecorderService : Service() {
 
     private fun onVolumeKey(direction: Int) {
         if (direction == 0) return
+        handleKey("media-session")
+    }
+
+    fun handleKey(src: String) {
         val now = SystemClock.elapsedRealtime()
         if (now - lastKey < 800) return
         lastKey = now
-        Logger.log("KEY", "volume key pressed (dir=$direction)")
+        Logger.log("KEY", "volume key ($src)")
         main.post { toggle() }
     }
 

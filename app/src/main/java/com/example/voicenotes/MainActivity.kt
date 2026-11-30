@@ -89,6 +89,16 @@ class MainActivity : Activity() {
             addView(logBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             addView(batBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         }
+        val a11yBtn = Button(this).apply {
+            text = "فعال‌سازی دکمه ولوم (دسترسی‌پذیری)"
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                } catch (_: Exception) {
+                    toast("باز نشد")
+                }
+            }
+        }
         val hint = TextView(this).apply {
             text = "فایل‌ها در پوشه ${RecorderService.DIR} ذخیره می‌شوند. برای پخش، روی هر مورد بزنید."
             textSize = 13f
@@ -101,6 +111,7 @@ class MainActivity : Activity() {
         root.addView(status)
         root.addView(row1)
         root.addView(row2)
+        root.addView(a11yBtn)
         root.addView(hint)
         root.addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
@@ -175,7 +186,8 @@ class MainActivity : Activity() {
         val svc = if (RecorderService.running) "فعال" else "غیرفعال"
         val rec = if (RecorderService.recording) "در حال ضبط 🔴" else "متوقف"
         val pl = playingName?.let { "\nدر حال پخش: $it" } ?: ""
-        status.text = "دستیار پس‌زمینه: $svc\nضبط: $rec$pl"
+        val a11y = if (VolumeKeyService.connected) "فعال" else "غیرفعال"
+        status.text = "دستیار پس‌زمینه: $svc\nدکمه ولوم (دسترسی‌پذیری): $a11y\nضبط: $rec$pl"
         enableBtn.text = if (RecorderService.running) "غیرفعال کردن دستیار" else "فعال کردن دستیار"
         recBtn.text = if (RecorderService.recording) "توقف ضبط" else "شروع ضبط"
     }
