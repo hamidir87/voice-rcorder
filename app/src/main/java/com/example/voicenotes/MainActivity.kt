@@ -19,6 +19,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 
@@ -99,6 +100,14 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val keepAwake = Switch(this).apply {
+            text = "بیدار نگه داشتن پردازنده وقتی صفحه خاموش است (کلیدها گم نشوند؛ مصرف باتری بیشتر)"
+            isChecked = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("keep_awake", true)
+            setOnCheckedChangeListener { _, on ->
+                getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("keep_awake", on).apply()
+                Logger.log("SETTING", "keep_awake=$on (applies from next screen-off)")
+            }
+        }
         val hint = TextView(this).apply {
             text = "فایل‌ها در پوشه ${RecorderService.DIR} ذخیره می‌شوند. برای پخش، روی هر مورد بزنید."
             textSize = 13f
@@ -112,6 +121,7 @@ class MainActivity : Activity() {
         root.addView(row1)
         root.addView(row2)
         root.addView(a11yBtn)
+        root.addView(keepAwake)
         root.addView(hint)
         root.addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)

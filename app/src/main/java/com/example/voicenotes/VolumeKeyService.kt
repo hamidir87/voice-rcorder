@@ -3,6 +3,7 @@ package com.example.voicenotes
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.os.PowerManager
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 
@@ -41,7 +42,9 @@ class VolumeKeyService : AccessibilityService() {
             if (down && event.repeatCount == 0) Logger.log("A11Y", "volume key with screen ON -> passed to system")
             return false
         }
-        Logger.log("A11Y", "key ${if (down) "DOWN" else "UP"} code=$k repeat=${event.repeatCount}")
+        val off = RecorderService.screenOffAt
+        val offFor = if (off > 0) "${(SystemClock.elapsedRealtime() - off) / 1000}s" else "?"
+        Logger.log("A11Y", "key ${if (down) "DOWN" else "UP"} code=$k repeat=${event.repeatCount} screenOffFor=$offFor")
         if (down && event.repeatCount == 0) {
             if (!RecorderService.hotKey("accessibility")) {
                 Logger.log("A11Y", "assistant service not active -> key ignored")

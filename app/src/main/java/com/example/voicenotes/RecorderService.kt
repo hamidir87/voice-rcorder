@@ -46,6 +46,7 @@ class RecorderService : Service() {
         @Volatile var running = false
         @Volatile var recording = false
         @Volatile private var instance: RecorderService? = null
+        @Volatile var screenOffAt = 0L
         var onChange: (() -> Unit)? = null
 
         /** از سرویس دسترسی‌پذیری صدا زده می‌شود. اگر دستیار فعال نباشد false برمی‌گرداند. */
@@ -61,6 +62,8 @@ class RecorderService : Service() {
     private val worker = HandlerThread("rec-worker").apply { start() }
     private val bg = Handler(worker.looper)
     private val recLock = Any()
+    @Volatile private var trigger = ""
+    private var wakeLock: PowerManager.WakeLock? = null
     private var recorder: MediaRecorder? = null
     private var pfd: ParcelFileDescriptor? = null
     private var uri: Uri? = null
@@ -73,11 +76,13 @@ class RecorderService : Service() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
                 Intent.ACTION_SCREEN_OFF -> {
-                    Logger.log("SCREEN", "off -> volume key capture ON")
+                    screenOffAt = SystemClock.elapsedRealtime()
+                    Logger.log("SCREEN", "OFF (recording=$recording) -> volume key capture ON")
                     enableKeyCapture()
                 }
                 Intent.ACTION_SCREEN_ON -> {
-                    Logger.log("SCREEN", "on -> volume key capture OFF")
+                    val secs = if (screenOffAt > 0) (SystemClock.elapsedRealtime() - screenOffAt) / 1000 else -1
+                    Logger.log("SCREEN", "ON after ${secs}s off (recording=$recording) -> volume key capture OFF")
                     disableKeyCapture()
                 }
             }
@@ -102,7 +107,10 @@ class RecorderService : Service() {
         } else {
             registerReceiver(screenReceiver, filter)
         }
-        if (!getSystemService(PowerManager::class.java).isInteractive) enableKeyCapture()
+        if (!getSystemService(PowerManager::class.java).isInteractive) {
+            screenOffAt = SystemClock.elapsedRealtime()
+            enableKeyCapture()
+        }
         Logger.log("SERVICE", "created")
         notifyChange()
     }
@@ -112,12 +120,12 @@ class RecorderService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (intent?.action == ACTION_TOGGLE) bg.post { toggle() }
+        if (intent?.action == ACTION_TOGGLE) bg.post { toggle("ui-button") }
         return START_STICKY
     }
 
     override fun onDestroy() {
-        synchronized(recLock) { if (recording) stopRec() }
+        synchronized(recLock) { if (recording) { trigger = "service destroyed"; stopRec() } }
         worker.quitSafely()
         disableKeyCapture()
         try { unregisterReceiver(screenReceiver) } catch (_: Exception) {}
@@ -158,6 +166,21 @@ class RecorderService : Service() {
         if (keyCapture) return
         try {
             keyCapture = true
+            val keepAwake = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("keep_awake", true)
+            if (keepAwake) {
+                try {
+                    val wl = getSystemService(PowerManager::class.java)
+                        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "voicenotes:keys")
+                    wl.setReferenceCounted(false)
+                    wl.acquire()
+                    wakeLock = wl
+                    Logger.log("SCREEN", "wake lock acquired (CPU stays awake)")
+                } catch (e: Exception) {
+                    Logger.log("ERROR", "wake lock: ${e.message}")
+                }
+            } else {
+                Logger.log("SCREEN", "keep_awake is OFF (CPU may sleep)")
+            }
             val s = MediaSession(this, "VoiceNotesKeys")
             s.setPlaybackState(
                 PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 0L, 1f).build()
@@ -210,6 +233,8 @@ class RecorderService : Service() {
     private fun disableKeyCapture() {
         if (!keyCapture) return
         keyCapture = false
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
+        wakeLock = null
         try { track?.stop() } catch (_: Exception) {}
         try { track?.release() } catch (_: Exception) {}
         track = null
@@ -231,13 +256,15 @@ class RecorderService : Service() {
         }
         lastKey = now
         Logger.log("KEY", "volume key ($src)")
-        bg.post { toggle() }
+        bg.post { toggle("volume-key/$src") }
     }
 
     // ---------- ضبط ----------
-    private fun toggle() {
+    private fun toggle(src: String) {
         val t0 = SystemClock.elapsedRealtime()
+        val screen = if (getSystemService(PowerManager::class.java).isInteractive) "ON" else "OFF"
         synchronized(recLock) {
+            trigger = "$src, screen=$screen"
             if (recording) stopRec() else startRec()
         }
         Logger.log("REC", "toggle finished in ${SystemClock.elapsedRealtime() - t0} ms")
@@ -278,7 +305,7 @@ class RecorderService : Service() {
             pfd = p
             uri = u
             recording = true
-            Logger.log("REC", "started: $name.m4a -> $DIR")
+            Logger.log("REC", "STARTED: $name.m4a [by $trigger]")
             vibrate(1)
             startFg(true)
             notifyChange()
@@ -318,7 +345,7 @@ class RecorderService : Service() {
             }
         }
         recording = false
-        Logger.log("REC", if (ok) "stopped and saved" else "stopped, file discarded")
+        Logger.log("REC", (if (ok) "STOPPED and saved" else "STOPPED, file discarded") + " [by $trigger]")
         vibrate(2)
         startFg(false)
         notifyChange()
