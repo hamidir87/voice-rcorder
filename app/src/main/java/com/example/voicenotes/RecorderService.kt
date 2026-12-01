@@ -47,6 +47,7 @@ class RecorderService : Service() {
         @Volatile var recording = false
         @Volatile private var instance: RecorderService? = null
         @Volatile var screenOffAt = 0L
+        @Volatile var screenOnAt = 0L
         var onChange: (() -> Unit)? = null
 
         /** از سرویس دسترسی‌پذیری صدا زده می‌شود. اگر دستیار فعال نباشد false برمی‌گرداند. */
@@ -64,6 +65,17 @@ class RecorderService : Service() {
     private val recLock = Any()
     @Volatile private var trigger = ""
     private var wakeLock: PowerManager.WakeLock? = null
+
+    // تشخیصی: هر ۵ ثانیه با صفحه خاموش یک خط در لاگ می‌نویسد
+    private val heartbeat = object : Runnable {
+        override fun run() {
+            if (!keyCapture) return
+            val slept = (SystemClock.elapsedRealtime() - SystemClock.uptimeMillis()) / 1000
+            val locked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+            Logger.log("HB", "alive, cpuSleptTotal=${slept}s locked=$locked")
+            bg.postDelayed(this, 5000)
+        }
+    }
     private var recorder: MediaRecorder? = null
     private var pfd: ParcelFileDescriptor? = null
     private var uri: Uri? = null
@@ -77,10 +89,12 @@ class RecorderService : Service() {
             when (i.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     screenOffAt = SystemClock.elapsedRealtime()
-                    Logger.log("SCREEN", "OFF (recording=$recording) -> volume key capture ON")
+                    val locked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+                    Logger.log("SCREEN", "OFF (recording=$recording, locked=$locked) -> volume key capture ON")
                     enableKeyCapture()
                 }
                 Intent.ACTION_SCREEN_ON -> {
+                    screenOnAt = SystemClock.elapsedRealtime()
                     val secs = if (screenOffAt > 0) (SystemClock.elapsedRealtime() - screenOffAt) / 1000 else -1
                     Logger.log("SCREEN", "ON after ${secs}s off (recording=$recording) -> volume key capture OFF")
                     disableKeyCapture()
@@ -166,7 +180,7 @@ class RecorderService : Service() {
         if (keyCapture) return
         try {
             keyCapture = true
-            val keepAwake = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("keep_awake", true)
+            val keepAwake = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("keep_awake", false)
             if (keepAwake) {
                 try {
                     val wl = getSystemService(PowerManager::class.java)
@@ -216,6 +230,7 @@ class RecorderService : Service() {
             t.play()
             track = t
             Logger.log("SCREEN", "media session active=${s.isActive}, silent track playState=${t.playState}")
+            bg.postDelayed(heartbeat, 5000)
             Thread {
                 val buf = ShortArray(1024)
                 try {
@@ -233,6 +248,7 @@ class RecorderService : Service() {
     private fun disableKeyCapture() {
         if (!keyCapture) return
         keyCapture = false
+        bg.removeCallbacks(heartbeat)
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
         wakeLock = null
         try { track?.stop() } catch (_: Exception) {}

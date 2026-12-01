@@ -102,7 +102,7 @@ class MainActivity : Activity() {
         }
         val keepAwake = Switch(this).apply {
             text = "بیدار نگه داشتن پردازنده وقتی صفحه خاموش است (کلیدها گم نشوند؛ مصرف باتری بیشتر)"
-            isChecked = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("keep_awake", true)
+            isChecked = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("keep_awake", false)
             setOnCheckedChangeListener { _, on ->
                 getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("keep_awake", on).apply()
                 Logger.log("SETTING", "keep_awake=$on (applies from next screen-off)")

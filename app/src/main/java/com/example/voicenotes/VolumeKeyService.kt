@@ -43,8 +43,13 @@ class VolumeKeyService : AccessibilityService() {
             return false
         }
         val off = RecorderService.screenOffAt
-        val offFor = if (off > 0) "${(SystemClock.elapsedRealtime() - off) / 1000}s" else "?"
-        Logger.log("A11Y", "key ${if (down) "DOWN" else "UP"} code=$k repeat=${event.repeatCount} screenOffFor=$offFor")
+        val offFor = when {
+            off <= 0 -> "?"
+            RecorderService.screenOnAt > off -> "~0s (just turned off)"
+            else -> "${(SystemClock.elapsedRealtime() - off) / 1000}s"
+        }
+        val locked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+        Logger.log("A11Y", "key ${if (down) "DOWN" else "UP"} code=$k repeat=${event.repeatCount} screenOffFor=$offFor locked=$locked")
         if (down && event.repeatCount == 0) {
             if (!RecorderService.hotKey("accessibility")) {
                 Logger.log("A11Y", "assistant service not active -> key ignored")
