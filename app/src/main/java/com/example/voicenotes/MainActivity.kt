@@ -108,6 +108,22 @@ class MainActivity : Activity() {
                 Logger.log("SETTING", "keep_awake=$on (applies from next screen-off)")
             }
         }
+        val legacy = Switch(this).apply {
+            text = "روش قدیمی: صدای بی‌صدا + Media Session (فقط برای مقایسه؛ باتری بیشتر)"
+            isChecked = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("legacy_media", false)
+            setOnCheckedChangeListener { _, on ->
+                getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("legacy_media", on).apply()
+                Logger.log("SETTING", "legacy_media=$on (applies from next screen-off)")
+            }
+        }
+        val observer = Switch(this).apply {
+            text = "مشاهدهٔ تغییر ولوم با صفحهٔ خاموش (آزمایشی؛ یک صدای بی‌صدا پخش می‌شود)"
+            isChecked = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("vol_observer", true)
+            setOnCheckedChangeListener { _, on ->
+                getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("vol_observer", on).apply()
+                Logger.log("SETTING", "vol_observer=$on (applies from next screen-off)")
+            }
+        }
         val hint = TextView(this).apply {
             text = "فایل‌ها در پوشه ${RecorderService.DIR} ذخیره می‌شوند. برای پخش، روی هر مورد بزنید."
             textSize = 13f
@@ -122,6 +138,8 @@ class MainActivity : Activity() {
         root.addView(row2)
         root.addView(a11yBtn)
         root.addView(keepAwake)
+        root.addView(legacy)
+        root.addView(observer)
         root.addView(hint)
         root.addView(list, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)

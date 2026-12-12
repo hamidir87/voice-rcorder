@@ -12,7 +12,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.database.ContentObserver
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.VolumeProvider
@@ -30,6 +32,7 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.MediaStore
+import android.provider.Settings
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -65,6 +68,13 @@ class RecorderService : Service() {
     private val recLock = Any()
     @Volatile private var trigger = ""
     private var wakeLock: PowerManager.WakeLock? = null
+
+    // مشاهدهٔ تغییر ولوم (وقتی سیستم کلید را مستقیم به صدا می‌دهد و به سرویس دسترسی‌پذیری نمی‌رسد)
+    private var volReceiver: BroadcastReceiver? = null
+    private var volObserver: ContentObserver? = null
+    @Volatile private var volBaseline = -1
+    private var savedVolume = -1
+    @Volatile private var ignoreUntil = 0L
 
     // تشخیصی: هر ۵ ثانیه با صفحه خاموش یک خط در لاگ می‌نویسد
     private val heartbeat = object : Runnable {
@@ -195,6 +205,8 @@ class RecorderService : Service() {
             } else {
                 Logger.log("SCREEN", "keep_awake is OFF (CPU may sleep)")
             }
+            val legacy = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("legacy_media", false)
+            if (legacy) {
             val s = MediaSession(this, "VoiceNotesKeys")
             s.setPlaybackState(
                 PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 0L, 1f).build()
@@ -230,6 +242,16 @@ class RecorderService : Service() {
             t.play()
             track = t
             Logger.log("SCREEN", "media session active=${s.isActive}, silent track playState=${t.playState}")
+            } else {
+                Logger.log("SCREEN", "legacy media session/silent audio is OFF (accessibility keys only)")
+            }
+            val observer = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("vol_observer", true)
+            if (observer) {
+                if (track == null) startSilentTrack()
+                startVolumeObserver()
+            } else {
+                Logger.log("SCREEN", "volume observer is OFF")
+            }
             bg.postDelayed(heartbeat, 5000)
             Thread {
                 val buf = ShortArray(1024)
@@ -249,6 +271,7 @@ class RecorderService : Service() {
         if (!keyCapture) return
         keyCapture = false
         bg.removeCallbacks(heartbeat)
+        stopVolumeObserver()
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
         wakeLock = null
         try { track?.stop() } catch (_: Exception) {}
@@ -257,6 +280,105 @@ class RecorderService : Service() {
         try { session?.isActive = false } catch (_: Exception) {}
         try { session?.release() } catch (_: Exception) {}
         session = null
+    }
+
+    private fun startSilentTrack() {
+        try {
+            val rate = 8000
+            val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            val t = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(rate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(min * 2)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .build()
+            t.play()
+            track = t
+            Thread {
+                val buf = ShortArray(1024)
+                try {
+                    while (keyCapture) {
+                        if (t.write(buf, 0, buf.size) < 0) break
+                    }
+                } catch (_: Exception) {}
+            }.start()
+            Logger.log("SCREEN", "silent audio started, playState=${t.playState}")
+        } catch (e: Exception) {
+            Logger.log("ERROR", "silent track: ${e.message}")
+        }
+    }
+
+    private fun startVolumeObserver() {
+        try {
+            val am = getSystemService(AudioManager::class.java)
+            savedVolume = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            volBaseline = max / 2
+            ignoreUntil = SystemClock.elapsedRealtime() + 800
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, volBaseline, 0)
+
+            val r = object : BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    if (i.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) == AudioManager.STREAM_MUSIC) {
+                        checkVolume("broadcast")
+                    }
+                }
+            }
+            val f = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(r, f, Context.RECEIVER_EXPORTED) else registerReceiver(r, f)
+            volReceiver = r
+
+            val o = object : ContentObserver(bg) {
+                override fun onChange(selfChange: Boolean) {
+                    checkVolume("observer")
+                }
+            }
+            contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, o)
+            volObserver = o
+            Logger.log("VOL", "volume observer ON: baseline=$volBaseline saved=$savedVolume max=$max")
+        } catch (e: Exception) {
+            Logger.log("ERROR", "startVolumeObserver: ${e.message}")
+        }
+    }
+
+    @Synchronized
+    private fun checkVolume(src: String) {
+        if (!keyCapture || volBaseline < 0) return
+        val now = SystemClock.elapsedRealtime()
+        if (now < ignoreUntil) return
+        val am = getSystemService(AudioManager::class.java)
+        val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (cur == volBaseline) return
+        ignoreUntil = now + 600
+        Logger.log("VOL", "music volume $volBaseline -> $cur ($src) => treated as key press")
+        try { am.setStreamVolume(AudioManager.STREAM_MUSIC, volBaseline, 0) } catch (_: Exception) {}
+        handleKey("volume-observer")
+    }
+
+    private fun stopVolumeObserver() {
+        try { volReceiver?.let { unregisterReceiver(it) } } catch (_: Exception) {}
+        volReceiver = null
+        try { volObserver?.let { contentResolver.unregisterContentObserver(it) } } catch (_: Exception) {}
+        volObserver = null
+        volBaseline = -1
+        if (savedVolume >= 0) {
+            try {
+                getSystemService(AudioManager::class.java)
+                    .setStreamVolume(AudioManager.STREAM_MUSIC, savedVolume, 0)
+            } catch (_: Exception) {}
+            savedVolume = -1
+        }
     }
 
     private fun onVolumeKey(direction: Int) {
