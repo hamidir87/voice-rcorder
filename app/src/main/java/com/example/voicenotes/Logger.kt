@@ -45,10 +45,12 @@ object Logger {
     fun path(): String = file?.absolutePath ?: ""
 
     @Synchronized
-    fun tail(n: Int): String {
+    fun tail(n: Int, hideHb: Boolean = false): String {
         val f = file ?: return ""
         return try {
-            f.readLines().takeLast(n).joinToString("\n")
+            var lines = f.readLines()
+            if (hideHb) lines = lines.filter { !it.contains("[HB]") }
+            lines.takeLast(n).joinToString("\n")
         } catch (e: Exception) {
             ""
         }

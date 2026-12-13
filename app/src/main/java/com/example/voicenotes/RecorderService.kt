@@ -83,7 +83,7 @@ class RecorderService : Service() {
             val slept = (SystemClock.elapsedRealtime() - SystemClock.uptimeMillis()) / 1000
             val locked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
             Logger.log("HB", "alive, cpuSleptTotal=${slept}s locked=$locked")
-            bg.postDelayed(this, 5000)
+            bg.postDelayed(this, 30000)
         }
     }
     private var recorder: MediaRecorder? = null
@@ -260,7 +260,7 @@ class RecorderService : Service() {
             } else {
                 Logger.log("SCREEN", "volume observer is OFF")
             }
-            bg.postDelayed(heartbeat, 5000)
+            bg.postDelayed(heartbeat, 30000)
         } catch (e: Exception) {
             Logger.log("ERROR", "enableKeyCapture: ${e.message}")
         }

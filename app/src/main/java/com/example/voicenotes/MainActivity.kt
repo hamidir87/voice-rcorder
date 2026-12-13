@@ -291,7 +291,7 @@ class MainActivity : Activity() {
 
     private fun showLog() {
         val tv = TextView(this).apply {
-            text = "${Logger.path()}\n\n${Logger.tail(200)}"
+            text = "${Logger.path()}\n\n${Logger.tail(400, hideHb = true)}"
             textSize = 11f
             setPadding(dp(12), dp(12), dp(12), dp(12))
             setTextIsSelectable(true)
