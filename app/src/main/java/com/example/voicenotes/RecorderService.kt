@@ -242,6 +242,14 @@ class RecorderService : Service() {
             t.play()
             track = t
             Logger.log("SCREEN", "media session active=${s.isActive}, silent track playState=${t.playState}")
+            Thread {
+                val buf = ShortArray(1024)
+                try {
+                    while (keyCapture) {
+                        if (t.write(buf, 0, buf.size) < 0) break
+                    }
+                } catch (_: Exception) {}
+            }.start()
             } else {
                 Logger.log("SCREEN", "legacy media session/silent audio is OFF (accessibility keys only)")
             }
@@ -253,14 +261,6 @@ class RecorderService : Service() {
                 Logger.log("SCREEN", "volume observer is OFF")
             }
             bg.postDelayed(heartbeat, 5000)
-            Thread {
-                val buf = ShortArray(1024)
-                try {
-                    while (keyCapture) {
-                        if (t.write(buf, 0, buf.size) < 0) break
-                    }
-                } catch (_: Exception) {}
-            }.start()
         } catch (e: Exception) {
             Logger.log("ERROR", "enableKeyCapture: ${e.message}")
         }
